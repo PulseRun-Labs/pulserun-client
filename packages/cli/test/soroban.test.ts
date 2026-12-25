@@ -16,6 +16,7 @@ import {
   PulseRunError,
   type SorobanRpcServer,
   decodeComputeJob,
+  decodeEscrowConfig,
   decodeExecutionProof,
   decodeJobStatus,
   describeContractError,
@@ -26,6 +27,7 @@ import {
   isTerminalStatus,
   parseSecretKey,
   parseTokenAmount,
+  payoutReleaseAt,
   resolveNetwork,
   toJobId,
   toOutputHashBytes,
@@ -46,6 +48,7 @@ function jobFields(overrides: Record<string, unknown> = {}): Record<string, unkn
     max_budget: 15_000_000n,
     rate_per_second: 1_000n,
     max_duration_secs: 600n,
+    dispute_window_secs: 3_600n,
     status: 1,
     created_at: 1_999_999_000n,
     completed_at: 1_999_999_500n,
@@ -157,6 +160,7 @@ describe('job ids, statuses and error codes', () => {
     expect(decodeJobStatus(1)).toBe('Completed');
     expect(decodeJobStatus(2)).toBe('Disputed');
     expect(decodeJobStatus('settled')).toBe('Settled');
+    expect(decodeJobStatus(5)).toBe('Resolved');
     expect(() => decodeJobStatus(99)).toThrowError(/Unknown job status/);
     expect(() => decodeJobStatus({})).toThrowError(/usable job status/);
   });
@@ -164,6 +168,7 @@ describe('job ids, statuses and error codes', () => {
   it('knows which statuses are terminal', () => {
     expect(isTerminalStatus('Settled')).toBe(true);
     expect(isTerminalStatus('Refunded')).toBe(true);
+    expect(isTerminalStatus('Resolved')).toBe(true);
     expect(isTerminalStatus('Disputed')).toBe(false);
     expect(isTerminalStatus('Queued')).toBe(false);
   });
@@ -171,6 +176,8 @@ describe('job ids, statuses and error codes', () => {
   it('maps contract error codes to ABI names', () => {
     expect(errorName(4)).toBe('ProofNotFound');
     expect(errorName(14)).toBe('MathOverflow');
+    expect(errorName(15)).toBe('InvalidShare');
+    expect(errorName(16)).toBe('InvalidDisputeWindow');
     expect(errorName(99)).toBeUndefined();
     expect(extractErrorCode('HostError: Error(Contract, #5)')).toBe(5);
     expect(extractErrorCode('plain failure')).toBeNull();
@@ -189,9 +196,15 @@ describe('decoding', () => {
     expect(job.maxBudget).toBe(15_000_000n);
     expect(job.ratePerSecond).toBe(1_000n);
     expect(job.maxDurationSecs).toBe(600);
+    expect(job.disputeWindowSecs).toBe(3_600);
     expect(job.status).toBe('Completed');
     expect(job.completedAt).toBe(1_999_999_500);
     expect(job.outputHash).toMatch(/^0x(ab){32}$/);
+  });
+
+  it('computes the release time from the job-captured dispute window', () => {
+    const job = decodeComputeJob(jobFields({ dispute_window_secs: 60n }));
+    expect(payoutReleaseAt(job)).toBe(1_999_999_500 + 60);
   });
 
   it('accepts camelCase aliases', () => {
@@ -203,6 +216,7 @@ describe('decoding', () => {
       maxBudget: 1n,
       ratePerSecond: 1n,
       maxDurationSecs: 10,
+      disputeWindowSecs: 30,
       status: 'Queued',
       createdAt: 5,
       completedAt: 0,
@@ -425,7 +439,47 @@ describe('PulseRunClient', () => {
       jobCount: 'job_count',
       disputeWindow: 'dispute_window',
       admin: 'admin',
+      resolveDispute: 'resolve_dispute',
+      updateDisputeWindow: 'update_dispute_window',
+      getConfig: 'get_config',
     });
+  });
+
+  it('resolves a dispute as the admin', async () => {
+    const client = createClient(createFakeServer());
+    await expect(client.resolveDispute(7, 9_000_000n)).resolves.toEqual({
+      txHash: 'a'.repeat(64),
+      ledger: 42,
+    });
+    await expect(client.resolveDispute(7, -1n)).rejects.toThrowError(/zero or greater/);
+  });
+
+  it('updates the dispute window as the admin', async () => {
+    const client = createClient(createFakeServer());
+    await expect(client.updateDisputeWindow(60)).resolves.toEqual({
+      txHash: 'a'.repeat(64),
+      ledger: 42,
+    });
+    await expect(client.updateDisputeWindow(0)).rejects.toThrowError(/whole number of seconds > 0/);
+  });
+
+  it('reads the escrow config tuple', async () => {
+    const server = createFakeServer({
+      retval: nativeToScVal([new Address(REQUESTER), 60n, 5n]),
+    });
+    await expect(createPulseClient(server).getConfig()).resolves.toEqual({
+      admin: REQUESTER,
+      disputeWindowSecs: 60,
+      jobCount: 5n,
+    });
+  });
+});
+
+describe('decodeEscrowConfig', () => {
+  it('accepts a named object as well as the tuple', () => {
+    expect(
+      decodeEscrowConfig({ admin: REQUESTER, dispute_window_secs: 60n, job_count: 5n }),
+    ).toEqual({ admin: REQUESTER, disputeWindowSecs: 60, jobCount: 5n });
   });
 });
 

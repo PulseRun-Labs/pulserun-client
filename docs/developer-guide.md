@@ -27,19 +27,20 @@ pnpm test        # vitest for every package
 
 ## Environment
 
-| Variable                            | Where       | Example / source                                                 |
-| ----------------------------------- | ----------- | ---------------------------------------------------------------- |
-| `PULSEESCROW_ID`                    | cli, daemon | `PulseEscrow` contract id from pulserun-core's deployment record |
-| `PULSERUN_SECRET_KEY`               | cli, daemon | the requester's or runner's `S...` seed                          |
-| `PULSERUN_NETWORK`                  | cli, daemon | `testnet` (default) / `futurenet` / `mainnet` / `local`          |
-| `STELLAR_RPC_URL`                   | cli, daemon | `https://soroban-testnet.stellar.org`                            |
-| `STELLAR_NETWORK_PASSPHRASE`        | cli, daemon | `Test SDF Network ; September 2015`                              |
-| `MOCKTOKEN_ID` / `PAYMENT_TOKEN_ID` | cli         | default payment token for `run`                                  |
-| `PULSERUN_JOB_SPECS_FILE`           | daemon      | job id → `{ image, command }` map                                |
+| Variable                     | Where       | Example / source                                                 |
+| ---------------------------- | ----------- | ---------------------------------------------------------------- |
+| `PULSEESCROW_ID`             | cli, daemon | `PulseEscrow` contract id from pulserun-core's deployment record |
+| `PULSERUN_SECRET_KEY`        | cli, daemon | the requester's, runner's or admin's `S...` seed                 |
+| `PULSERUN_NETWORK`           | cli, daemon | `testnet` (default) / `futurenet` / `mainnet` / `local`          |
+| `STELLAR_RPC_URL`            | cli, daemon | `https://soroban-testnet.stellar.org`                            |
+| `STELLAR_NETWORK_PASSPHRASE` | cli, daemon | `Test SDF Network ; September 2015`                              |
+| `PAYMENT_TOKEN_ID`           | cli         | payment token (SEP-41/SAC) for `run`                             |
+| `PULSERUN_JOB_SPECS_FILE`    | daemon      | job id → `{ image, command }` map                                |
 
 Contract ids are read from pulserun-core's
 [testnet deployment record](https://github.com/PulseRun-Labs/pulserun-core/blob/main/docs/deployments/testnet.md)
-— never guessed.
+(v0.3.0: `PulseEscrow` `CAPNQ4…SI2D`, native XLM SAC `CDLZFC…GYSC`) — never
+guessed.
 
 Copy `.env.example` to `.env` for local runs. `.env` is gitignored.
 
@@ -75,7 +76,7 @@ const client = PulseRunClient.fromSecretKey(process.env.PULSERUN_SECRET_KEY!, {
 
 const { jobId } = await client.createJob({
   runner: RUNNER_ADDRESS,
-  paymentToken: process.env.MOCKTOKEN_ID!,
+  paymentToken: process.env.PAYMENT_TOKEN_ID!,
   maxBudget: parseTokenAmount('1.5', 7),
   ratePerSecond: parseTokenAmount('0.001', 7),
   maxDurationSecs: 900,
@@ -105,7 +106,7 @@ The runner loads each job's image and command from `PULSERUN_JOB_SPECS_FILE`
 executes an entry signed by the job's requester. Record an entry with the CLI:
 
 ```bash
-pulserun run --runner "$RUNNER" --token "$MOCKTOKEN_ID" \
+pulserun run --runner "$RUNNER" --token "$PAYMENT_TOKEN_ID" \
   --max-budget 1.5 --rate 0.001 --max-duration 900 \
   --image node:22-alpine --cmd "pnpm test" --spec-out ./jobs.json
 ```

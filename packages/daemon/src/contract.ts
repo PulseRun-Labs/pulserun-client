@@ -6,7 +6,7 @@
  * {@link EscrowReader} / {@link EscrowWriter} interfaces lets the runner loop
  * be unit-tested without a network.
  *
- * ## Contract interface (pulserun-core)
+ * ## Contract interface (pulserun-core v0.3.0)
  *
  * ```text
  * create_job(requester, runner, payment_token, max_budget,
@@ -14,9 +14,12 @@
  * submit_proof(runner: Address, proof: ExecutionProof) -> ()
  * claim_payout(job_id: u64) -> i128
  * get_job(job_id: u64) -> ComputeJob
+ * get_proof(job_id: u64) -> ExecutionProof
  * job_count() -> u64
  * dispute_window() -> u64
  * ```
+ *
+ * `payment_token` is any SEP-41 token, including a Stellar Asset Contract (SAC).
  */
 
 import {
@@ -42,6 +45,7 @@ export const CONTRACT_METHODS = {
   getProof: 'get_proof',
   jobCount: 'job_count',
   disputeWindow: 'dispute_window',
+  getConfig: 'get_config',
 } as const;
 
 /** Contract error code for a job that has no proof yet (`ProofNotFound`). */
@@ -54,7 +58,14 @@ export function contractErrorCode(message: string): number | null {
 }
 
 /** Lifecycle statuses, mirroring the contract's `JobStatus`. */
-export const JOB_STATUSES = ['Queued', 'Completed', 'Disputed', 'Settled', 'Refunded'] as const;
+export const JOB_STATUSES = [
+  'Queued',
+  'Completed',
+  'Disputed',
+  'Settled',
+  'Refunded',
+  'Resolved',
+] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
 /** On-chain escrow record, mirroring the contract's `ComputeJob`. */
@@ -66,6 +77,8 @@ export interface ComputeJob {
   maxBudget: bigint;
   ratePerSecond: bigint;
   maxDurationSecs: number;
+  /** Dispute window captured when the job was created, in seconds. */
+  disputeWindowSecs: number;
   status: JobStatus;
   createdAt: number;
   completedAt: number;
@@ -180,6 +193,10 @@ export function decodeComputeJob(value: unknown): ComputeJob {
     maxBudget: asBigInt(raw['max_budget'] ?? raw['maxBudget'], 'max_budget'),
     ratePerSecond: asBigInt(raw['rate_per_second'] ?? raw['ratePerSecond'], 'rate_per_second'),
     maxDurationSecs: asInt(raw['max_duration_secs'] ?? raw['maxDurationSecs'], 'max_duration_secs'),
+    disputeWindowSecs: asInt(
+      raw['dispute_window_secs'] ?? raw['disputeWindowSecs'],
+      'dispute_window_secs',
+    ),
     status: decodeJobStatus(raw['status']),
     createdAt: asInt(raw['created_at'] ?? raw['createdAt'], 'created_at'),
     completedAt: asInt(raw['completed_at'] ?? raw['completedAt'], 'completed_at'),

@@ -28,9 +28,9 @@ funded before starting.
 The protocol does not merely happen to run on Stellar — it depends on it. The
 escrow is a **Soroban smart contract** that custodies funds and enforces
 settlement; jobs settle in any **SEP-41 token or its Stellar Asset Contract
-(SAC)**, so requesters pay in the assets Stellar already moves; and per-run
-settlement is only economically sensible because Stellar settles cheaply and
-quickly. Authorization comes from **`Address::require_auth`** on the requester
+(SAC)**, so requesters pay in the assets Stellar already moves (the current
+testnet deployment settles in the native XLM SAC); and per-run settlement is
+only economically sensible because Stellar settles cheaply and quickly. Authorization comes from **`Address::require_auth`** on the requester
 and runner, and the dispute window and job timeout are measured against the
 **ledger timestamp**. Remove any of those and the design does not exist. More
 detail in the [repository README](../README.md#built-on-stellar--soroban).
@@ -48,8 +48,10 @@ detail in the [repository README](../README.md#built-on-stellar--soroban).
    contract computes `rate_per_second * duration_secs`, caps it at `max_budget`,
    pays the runner, and refunds the unspent remainder to the requester.
 4. If the requester challenges inside the window, `dispute_job` freezes the
-   payout. If the runner never submits a proof, `cancel_unclaimed_job` refunds
-   the requester in full after `max_duration_secs`.
+   payout and the contract admin resolves the split with `resolve_dispute`,
+   moving the job to `Resolved`. If the runner never submits a proof,
+   `cancel_unclaimed_job` refunds the requester in full after
+   `max_duration_secs`.
 5. Anyone can independently check a proof with `pulserun-verify`, which re-runs
    the requester-signed spec and compares the digest with `get_proof`.
 

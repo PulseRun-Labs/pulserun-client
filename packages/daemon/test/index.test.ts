@@ -41,6 +41,7 @@ function makeJob(overrides: Partial<ComputeJob> = {}): ComputeJob {
     maxBudget: 15_000_000n,
     ratePerSecond: 1_000n,
     maxDurationSecs: 600,
+    disputeWindowSecs: 0,
     status: 'Queued',
     createdAt: now,
     completedAt: 0,
@@ -301,6 +302,17 @@ describe('runDaemon', () => {
   it('does not claim when autoClaim is disabled', async () => {
     const { api, claimPayout } = fakeEscrow([makeJob()]);
     await runDaemon(makeConfig({ autoClaimPayout: false }), new AbortController().signal, {
+      logger: createLoggerSpy(),
+      runtime: createRuntime(createHandle()),
+      escrow: api,
+      specs: createSpecStore(),
+    });
+    expect(claimPayout).not.toHaveBeenCalled();
+  });
+
+  it('waits for the per-job dispute window before claiming', async () => {
+    const { api, claimPayout } = fakeEscrow([makeJob({ disputeWindowSecs: 3_600 })]);
+    await runDaemon(makeConfig(), new AbortController().signal, {
       logger: createLoggerSpy(),
       runtime: createRuntime(createHandle()),
       escrow: api,

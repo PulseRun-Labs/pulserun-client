@@ -13,9 +13,10 @@ stateDiagram-v2
     Queued --> Refunded: cancel_unclaimed_job (after max_duration_secs)
     Completed --> Settled: claim_payout (after dispute window)
     Completed --> Disputed: dispute_job (within dispute window)
+    Disputed --> Resolved: resolve_dispute (admin)
     Settled --> [*]
     Refunded --> [*]
-    Disputed --> [*]
+    Resolved --> [*]
 ```
 
 | State       | Meaning                                               | Who moves it on                    |
@@ -25,14 +26,19 @@ stateDiagram-v2
 | `Disputed`  | The requester challenged the proof; payout is frozen. | `dispute_job` (requester)          |
 | `Settled`   | Earnings paid to the runner, dust refunded.           | `claim_payout` (anyone)            |
 | `Refunded`  | The job was never proved; requester made whole.       | `cancel_unclaimed_job` (requester) |
+| `Resolved`  | Admin split the disputed escrow between both sides.   | `resolve_dispute` (admin)          |
 
-`Settled` and `Refunded` are terminal. `Disputed` is not:
-`claim_payout` refuses a disputed job, so resolution happens off-chain and any
-release is a follow-up contract entrypoint (tracked in pulserun-core).
+`Settled`, `Refunded` and `Resolved` are terminal. `Disputed` is not:
+`claim_payout` refuses a disputed job, and the configured admin resolves it
+with `resolve_dispute(admin, job_id, runner_award)`. The runner receives
+`runner_award` (bounded by `0..=max_budget`) and the requester receives the
+remainder. This is a deliberate admin trust assumption documented in
+pulserun-core's threat model.
 
 ## Settlement math
 
-Amounts are integer base units of the `payment_token`. No floats are involved.
+Amounts are integer base units of the `payment_token` (a SEP-41 token, normally
+a Stellar Asset Contract). No floats are involved.
 
 ```text
 duration  = proof.duration_secs                          (validated: 1 ..= max_duration_secs)
@@ -80,8 +86,11 @@ than `max_duration_secs` is rejected outright (`DurationExceedsMax`).
 
 Two windows are measured against the ledger timestamp:
 
-- **Dispute window** (`dispute_window_secs`): `claim_payout` is blocked until
-  `completed_at + dispute_window_secs`. `dispute_job` is only valid inside it.
+- **Dispute window** (`dispute_window_secs`): each job captures the window at
+  `create_job`; `claim_payout` is blocked until `completed_at +
+dispute_window_secs` and `dispute_job` is only valid inside it. The admin can
+  change the window for future jobs with `update_dispute_window`, but existing
+  jobs keep the window they captured.
 - **Unclaimed timeout** (`max_duration_secs`): a still-`Queued` job may be
   cancelled for a full refund once `created_at + max_duration_secs` has passed.
 

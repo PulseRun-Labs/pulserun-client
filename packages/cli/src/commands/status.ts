@@ -57,6 +57,7 @@ export function formatJob(
     ['Max budget', `${formatTokenAmount(job.maxBudget, decimals)} (base units)`],
     ['Rate / second', formatTokenAmount(job.ratePerSecond, decimals)],
     ['Max duration', formatDuration(job.maxDurationSecs)],
+    ['Dispute window', formatDuration(job.disputeWindowSecs)],
     ['Created', formatTimestamp(job.createdAt)],
     [
       'Expires',
@@ -125,6 +126,8 @@ export async function statusCommand(
     logger.info(`Job #${job.jobId} is ${job.status.toLowerCase()}; no payout is final yet.`);
   } else if (job.status === 'Refunded') {
     logger.warn(`Job #${job.jobId} was refunded to the requester.`);
+  } else if (job.status === 'Resolved') {
+    logger.warn(`Job #${job.jobId} was resolved by the admin's dispute split.`);
   }
 
   return job;

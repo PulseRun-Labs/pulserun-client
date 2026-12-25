@@ -4,8 +4,8 @@ PulseRun is split into two repositories so each concern can be reviewed and
 supported independently.
 
 - **`pulserun-core`** — a pure Rust workspace. `PulseEscrow` holds and settles
-  funds; `mock_token` exists only to exercise settlement in tests. No application
-  code.
+  funds, and its tests run against the real Stellar Asset Contract (SAC). No
+  application code.
 - **`pulserun-client`** (this repo) — the application layer. A TypeScript
   workspace with a requester CLI, a runner daemon and a read-only proof
   verifier.
@@ -14,9 +14,10 @@ supported independently.
 
 The client builds and signs Soroban transactions against the deployed
 `PulseEscrow` contract id. It restates the escrow's `ComputeJob` /
-`ExecutionProof` types and error codes so the two repos agree at the ABI
-boundary. Contract ids are passed at runtime through environment variables
-(`PULSEESCROW_ID`, `MOCKTOKEN_ID`) — never guessed or hard-coded.
+`ExecutionProof` types, `JobStatus` variants and error codes so the two repos
+agree at the ABI boundary (pulserun-core v0.3.0). Contract ids are passed at
+runtime through environment variables (`PULSEESCROW_ID`, `PAYMENT_TOKEN_ID`) —
+never guessed or hard-coded.
 
 ```text
 ┌──────────────────────┐        Soroban RPC        ┌──────────────────────┐
@@ -24,7 +25,8 @@ boundary. Contract ids are passed at runtime through environment variables
 │  create_job          │                           │  (pulserun-core)     │
 │  get_job / get_proof │ ◄──────────────────────── │                      │
 │  dispute / cancel    │                           │                      │
-│  claim_payout        │                           │                      │
+│  claim / resolve     │                           │                      │
+│  set-window          │                           │                      │
 └──────────────────────┘                           └──────────────────────┘
                                                        ▲          │
 ┌──────────────────────┐        Soroban RPC            │          │ transfer
@@ -71,10 +73,10 @@ network.
 
 ## Design choices
 
-- **Polling, not events.** `PulseEscrow` emits no events yet, so the daemon
-  reconciles state from `job_count` and `get_job`. An event-driven indexer is a
-  planned pulserun-core change; when it lands, the watcher can be swapped without
-  touching the executor or the proof builder.
+- **Polling, not an indexer.** `PulseEscrow` emits typed contract events, but
+  the daemon reconciles state from `job_count` and `get_job` so it runs against
+  any RPC endpoint without extra infrastructure. The watcher can later switch to
+  an event indexer without touching the executor or the proof builder.
 - **Everything external is injectable.** The RPC server, container runtime,
   spec store and escrow client are constructor arguments, so the suites run in
   milliseconds with no network and no Docker.

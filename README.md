@@ -31,6 +31,7 @@ written against that contract's published ABI.
 - [Why PulseRun](#why-pulserun)
 - [Built on Stellar & Soroban](#built-on-stellar--soroban)
 - [Maintainers](#maintainers)
+- [Live testnet deployment](#live-testnet-deployment)
 - [Architecture](#architecture)
 - [Job lifecycle](#job-lifecycle)
 - [Commands](#commands)
@@ -74,8 +75,8 @@ Stellar and Soroban are load-bearing here, not decorative:
   deployed to Soroban. Without an on-chain contract VM that can hold and move
   value under program logic, there is no trustless escrow to build.
 - **Settlement in Stellar assets via the Stellar Asset Contract (SAC).** Jobs
-  settle in any SEP-41 token, including the SAC of a Stellar-issued asset, so
-  requesters pay in the asset they already hold.
+  settle in any SEP-41 token, including the SAC of a Stellar-issued asset such
+  as native XLM, so requesters pay in the asset they already hold.
 - **Metered settlement is viable because settlement is cheap and fast.**
   Per-run settlement only makes sense if settling a single run costs little
   relative to the run.
@@ -100,6 +101,22 @@ Stellar and Soroban are load-bearing here, not decorative:
 
 <!-- TODO: replace PLACEHOLDER_TELEGRAM with the maintainer's real handle, and
      add teammates as extra <td> cells if there are more maintainers. -->
+
+## Live testnet deployment
+
+The current **v0.3.0** deployment of `pulserun-core` settles in the native XLM
+Stellar Asset Contract. No custom token contract is deployed; the retired
+test-only token is not used by this client.
+
+| Item                           | Value                                                                                                                                                                   |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PulseEscrow`                  | [`CAPNQ4LWFOVVJG76UHGAOUT4RL4OH2LJKQOY36KYU5JQ7SEJ5F4DSI2D`](https://stellar.expert/explorer/testnet/contract/CAPNQ4LWFOVVJG76UHGAOUT4RL4OH2LJKQOY36KYU5JQ7SEJ5F4DSI2D) |
+| Payment token (native XLM SAC) | [`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`](https://stellar.expert/explorer/testnet/contract/CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC) |
+| Admin                          | `GAFRQAM4VZDKUY5TL4PJFFLCAN5E7PPDXP3QCELHHMBP4QZZY54Q7IQP`                                                                                                              |
+| Dispute window                 | `60` seconds (shortened for the demo; production default is `86400`)                                                                                                    |
+
+The full deployment record and verified settlement transactions live in
+[`pulserun-core`](https://github.com/PulseRun-Labs/pulserun-core/blob/main/docs/deployments/testnet.md).
 
 ## Architecture
 
@@ -132,9 +149,10 @@ stateDiagram-v2
     Queued --> Refunded: cancel_unclaimed_job\n(after max_duration_secs)
     Completed --> Settled: claim_payout\n(after dispute window)
     Completed --> Disputed: dispute_job\n(within dispute window)
+    Disputed --> Resolved: resolve_dispute\n(admin)
     Settled --> [*]
     Refunded --> [*]
-    Disputed --> [*]
+    Resolved --> [*]
 ```
 
 ### Settlement math
@@ -184,7 +202,7 @@ Submit a job and watch it until the escrow settles:
 ```bash
 pulserun run \
   --runner "$RUNNER_ADDRESS" \
-  --token "$MOCKTOKEN_ID" \
+  --token "$PAYMENT_TOKEN_ID" \
   --max-budget 1.5 \
   --rate 0.001 \
   --max-duration 900 \
@@ -196,9 +214,9 @@ pulserun run \
   --network testnet
 ```
 
-`run` exits `0` when the job settles and `1` when it is refunded or disputed, so
-it drops straight into a CI pipeline. Add `--no-wait` to return as soon as the
-escrow is locked, or `--json` for machine-readable output.
+`run` exits `0` when the job settles and `1` when it is refunded, disputed or
+resolved, so it drops straight into a CI pipeline. Add `--no-wait` to return as
+soon as the escrow is locked, or `--json` for machine-readable output.
 
 Inspect a job at any time — no signing key required, the read is a simulation:
 
@@ -211,7 +229,7 @@ Job #42
   Status        Settled
   Requester     GABCDE…WXYZ12
   Runner        GHIJKL…3456NO
-  Payment token CCCNLW…HHVF6
+  Payment token CDLZFC…GYSC
   Max budget    1.5 (base units)
   Rate / second 0.001
   Max duration  15m 00s
@@ -224,13 +242,15 @@ Job #42
 
 Lifecycle commands map to the contract's entrypoints:
 
-| Command                 | Contract call           | Who signs |
-| ----------------------- | ----------------------- | --------- |
-| `pulserun run`          | `create_job`            | requester |
-| `pulserun claim <id>`   | `claim_payout`          | anyone    |
-| `pulserun dispute <id>` | `dispute_job`           | requester |
-| `pulserun cancel <id>`  | `cancel_unclaimed_job`  | requester |
-| `pulserun-verify <id>`  | `get_job` / `get_proof` | none      |
+| Command                   | Contract call           | Who signs |
+| ------------------------- | ----------------------- | --------- |
+| `pulserun run`            | `create_job`            | requester |
+| `pulserun claim <id>`     | `claim_payout`          | anyone    |
+| `pulserun dispute <id>`   | `dispute_job`           | requester |
+| `pulserun cancel <id>`    | `cancel_unclaimed_job`  | requester |
+| `pulserun resolve <id>`   | `resolve_dispute`       | admin     |
+| `pulserun set-window <s>` | `update_dispute_window` | admin     |
+| `pulserun-verify <id>`    | `get_job` / `get_proof` | none      |
 
 ## Running a daemon
 
@@ -250,14 +270,14 @@ pulserun-daemon --once     # one poll cycle, then exit (cron-friendly)
 
 Shared:
 
-| Variable                            | Default        | Purpose                                 |
-| ----------------------------------- | -------------- | --------------------------------------- |
-| `PULSEESCROW_ID`                    | —              | PulseEscrow contract ID (required)      |
-| `PULSERUN_SECRET_KEY`               | —              | Signing key (required for writes)       |
-| `PULSERUN_NETWORK`                  | `testnet`      | `testnet`/`futurenet`/`mainnet`/`local` |
-| `STELLAR_RPC_URL`                   | network preset | Soroban RPC endpoint override           |
-| `STELLAR_NETWORK_PASSPHRASE`        | network preset | Network passphrase override             |
-| `MOCKTOKEN_ID` / `PAYMENT_TOKEN_ID` | —              | Default payment token                   |
+| Variable                     | Default        | Purpose                                 |
+| ---------------------------- | -------------- | --------------------------------------- |
+| `PULSEESCROW_ID`             | —              | PulseEscrow contract ID (required)      |
+| `PULSERUN_SECRET_KEY`        | —              | Signing key (required for writes)       |
+| `PULSERUN_NETWORK`           | `testnet`      | `testnet`/`futurenet`/`mainnet`/`local` |
+| `STELLAR_RPC_URL`            | network preset | Soroban RPC endpoint override           |
+| `STELLAR_NETWORK_PASSPHRASE` | network preset | Network passphrase override             |
+| `PAYMENT_TOKEN_ID`           | —              | Payment token (SEP-41/SAC) for `run`    |
 
 Daemon:
 

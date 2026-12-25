@@ -27,6 +27,7 @@ function jobFields(overrides: Record<string, unknown> = {}): Record<string, unkn
     max_budget: 15_000_000n,
     rate_per_second: 1_000n,
     max_duration_secs: 600n,
+    dispute_window_secs: 3_600n,
     status: 0,
     created_at: 1_999_999_000n,
     completed_at: 0n,
@@ -85,6 +86,7 @@ describe('decoders', () => {
     expect(decodeJobStatus(0)).toBe('Queued');
     expect(decodeJobStatus(1)).toBe('Completed');
     expect(decodeJobStatus('refunded')).toBe('Refunded');
+    expect(decodeJobStatus(5)).toBe('Resolved');
     expect(() => decodeJobStatus(42)).toThrowError(/Unknown job status/);
   });
 
@@ -96,6 +98,7 @@ describe('decoders', () => {
     expect(job.maxBudget).toBe(15_000_000n);
     expect(job.ratePerSecond).toBe(1_000n);
     expect(job.maxDurationSecs).toBe(600);
+    expect(job.disputeWindowSecs).toBe(3_600);
     expect(job.status).toBe('Disputed');
   });
 
@@ -273,6 +276,7 @@ describe('RunnerEscrow', () => {
       getProof: 'get_proof',
       jobCount: 'job_count',
       disputeWindow: 'dispute_window',
+      getConfig: 'get_config',
     });
   });
 });

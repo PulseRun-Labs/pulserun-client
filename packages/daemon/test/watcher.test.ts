@@ -18,6 +18,7 @@ function makeJob(overrides: Partial<ComputeJob> = {}): ComputeJob {
     maxBudget: 15_000_000n,
     ratePerSecond: 1_000n,
     maxDurationSecs: 600,
+    disputeWindowSecs: 3_600,
     status: 'Queued' as JobStatus,
     createdAt: 1_999_999_000,
     completedAt: 0,

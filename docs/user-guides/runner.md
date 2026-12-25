@@ -7,14 +7,15 @@ Stellar key, and the PulseEscrow contract id.
 
 For every job addressed to your key, `pulserun-daemon`:
 
-1. **Discovers** it — the contract emits no events, so the daemon polls
-   `job_count` and `get_job`, keeping only `Queued` jobs whose `runner` is you.
+1. **Discovers** it — the daemon polls `job_count` and `get_job`, keeping only
+   `Queued` jobs whose `runner` is you, so it needs no external indexer.
 2. **Executes** it in an isolated Docker sandbox — hard CPU, memory and PID
    limits, no network by default, and a wall-clock timeout bounded by the job's
    on-chain expiry.
 3. **Proves** it — hashes the combined output with SHA-256 and calls
    `submit_proof` with the measured `duration_secs`.
-4. **Claims** the payout once the dispute window has elapsed (unless disabled).
+4. **Claims** the payout once the job's captured dispute window has elapsed
+   (unless disabled).
 
 Your payout is `min(rate_per_second * duration_secs, max_budget)` — always at
 least what you proved, never more than the escrow holds.
@@ -22,7 +23,7 @@ least what you proved, never more than the escrow holds.
 ## Run it
 
 ```bash
-export PULSEESCROW_ID=C...
+export PULSEESCROW_ID=CAPNQ4LWFOVVJG76UHGAOUT4RL4OH2LJKQOY36KYU5JQ7SEJ5F4DSI2D
 export PULSERUN_SECRET_KEY=S...        # your runner key
 export PULSERUN_NETWORK=testnet
 export PULSERUN_JOB_SPECS_FILE=./jobs.json
@@ -54,7 +55,7 @@ The signature is Ed25519 over the canonical spec message, checked against
 `job.requester` before the image is pulled. A requester writes it automatically:
 
 ```bash
-pulserun run --runner "$YOUR_KEY" --token "$MOCKTOKEN_ID" \
+pulserun run --runner "$YOUR_KEY" --token "$PAYMENT_TOKEN_ID" \
   --max-budget 1.5 --rate 0.001 --max-duration 900 \
   --image node:22-alpine --cmd "pnpm test" --spec-out ./jobs.json
 ```

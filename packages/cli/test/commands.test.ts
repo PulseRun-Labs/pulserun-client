@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ComputeJob, PulseRunClient } from '../src/client/soroban.js';
 import { emitJson, jsonReplacer, runCommand, runExitCode } from '../src/commands/run.js';
 import { formatJob, statusCommand } from '../src/commands/status.js';
-import { cancelCommand, claimCommand, disputeCommand } from '../src/commands/lifecycle.js';
+import {
+  cancelCommand,
+  claimCommand,
+  disputeCommand,
+  resolveCommand,
+  setWindowCommand,
+} from '../src/commands/lifecycle.js';
 import { buildProgram, formatError, isDirectExecution, main } from '../src/index.js';
 import { createLogger } from '../src/ui.js';
 
@@ -21,6 +27,7 @@ const SETTLED_JOB: ComputeJob = {
   maxBudget: 15_000_000n,
   ratePerSecond: 1_000n,
   maxDurationSecs: 600,
+  disputeWindowSecs: 3_600,
   status: 'Settled',
   createdAt: 1_999_999_000,
   completedAt: 1_999_999_500,
@@ -51,10 +58,13 @@ function fakeClient(overrides: Partial<Record<keyof PulseRunClient, unknown>> = 
       outputHash: `0x${'ab'.repeat(32)}`,
     })),
     getDisputeWindow: vi.fn(async () => 3_600),
+    getConfig: vi.fn(async () => ({ admin: ADDRESS, disputeWindowSecs: 3_600, jobCount: 7n })),
     waitForJob: vi.fn(async () => SETTLED_JOB),
     claimPayout: vi.fn(async () => ({ earnings: 900n, txHash: 'tx-hash', ledger: 13 })),
     disputeJob: vi.fn(async () => ({ txHash: 'tx-hash', ledger: 14 })),
     cancelUnclaimedJob: vi.fn(async () => ({ txHash: 'tx-hash', ledger: 15 })),
+    resolveDispute: vi.fn(async () => ({ txHash: 'tx-hash', ledger: 16 })),
+    updateDisputeWindow: vi.fn(async () => ({ txHash: 'tx-hash', ledger: 17 })),
     ...overrides,
   } as unknown as PulseRunClient;
 }
@@ -254,6 +264,40 @@ describe('lifecycle commands', () => {
     expect(sink.out()).toContain('refunded');
   });
 
+  it('resolves a disputed job as the admin', async () => {
+    const client = fakeClient();
+    const sink = silentLogger();
+    const result = await resolveCommand(
+      7,
+      { award: '0.9', decimals: '7' },
+      { client, logger: sink.logger },
+    );
+    expect(result.runnerAward).toBe(9_000_000n);
+    expect(client.resolveDispute).toHaveBeenCalledWith(7n, 9_000_000n);
+    expect(sink.out()).toContain('resolved');
+  });
+
+  it('updates the dispute window as the admin', async () => {
+    const client = fakeClient();
+    const sink = silentLogger();
+    const result = await setWindowCommand(
+      60,
+      { contract: CONTRACT_ID, json: false },
+      { client, logger: sink.logger },
+    );
+    expect(result.disputeWindowSecs).toBe(60);
+    expect(client.updateDisputeWindow).toHaveBeenCalledWith(60);
+    expect(sink.out()).toContain('Dispute window updated to 60s');
+  });
+
+  it('rejects a non-positive dispute window before calling the network', async () => {
+    const client = fakeClient();
+    await expect(setWindowCommand('0', { contract: CONTRACT_ID }, { client })).rejects.toThrowError(
+      /Invalid dispute window/,
+    );
+    expect(client.updateDisputeWindow).not.toHaveBeenCalled();
+  });
+
   it('emits JSON for claims', async () => {
     const stdout = collect();
     await claimCommand(7, { json: true }, { client: fakeClient(), stdout: stdout.stream });
@@ -276,7 +320,7 @@ describe('json helpers', () => {
 describe('CLI wiring', () => {
   it('registers every command', () => {
     const names = buildProgram().commands.map((command) => command.name());
-    expect(names).toEqual(['run', 'status', 'claim', 'dispute', 'cancel']);
+    expect(names).toEqual(['run', 'status', 'claim', 'dispute', 'cancel', 'resolve', 'set-window']);
   });
 
   it('returns 0 when help is requested', async () => {

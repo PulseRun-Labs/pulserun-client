@@ -6,7 +6,7 @@
  * an execution proof. Settlement pays the runner for the seconds actually
  * executed and returns the unspent remainder to the requester.
  *
- * ## Contract interface (pulserun-core)
+ * ## Contract interface (pulserun-core v0.3.0)
  *
  * ```text
  * init(admin: Address, dispute_window_secs: u64) -> ()
@@ -16,22 +16,29 @@
  * submit_proof(runner: Address, proof: ExecutionProof) -> ()
  * claim_payout(job_id: u64) -> i128
  * dispute_job(requester: Address, job_id: u64) -> ()
+ * resolve_dispute(admin: Address, job_id: u64, runner_award: i128) -> ()
  * cancel_unclaimed_job(requester: Address, job_id: u64) -> ()
+ * update_dispute_window(admin: Address, dispute_window_secs: u64) -> ()
  * get_job(job_id: u64) -> ComputeJob
  * get_proof(job_id: u64) -> ExecutionProof
  * job_count() -> u64
  * dispute_window() -> u64
  * admin() -> Address
+ * get_config() -> (Address, u64, u64)
  *
  * ComputeJob {
  *   job_id: u64, requester: Address, runner: Address, payment_token: Address,
  *   max_budget: i128, rate_per_second: i128, max_duration_secs: u64,
- *   status: JobStatus, created_at: u64, completed_at: u64, output_hash: BytesN<32>,
+ *   dispute_window_secs: u64, status: JobStatus, created_at: u64,
+ *   completed_at: u64, output_hash: BytesN<32>,
  * }
  * ExecutionProof { job_id: u64, duration_secs: u64, exit_code: i32, output_hash: BytesN<32> }
+ * JobStatus = Queued | Completed | Disputed | Settled | Refunded | Resolved
  * ```
  *
- * Amounts are in the `payment_token`'s base units; time is in ledger seconds.
+ * `payment_token` is any SEP-41 token, including the Stellar Asset Contract
+ * (SAC) of a Stellar asset such as native XLM. Amounts are in its base units;
+ * time is in ledger seconds.
  */
 
 import {
@@ -62,12 +69,15 @@ export const CONTRACT_METHODS = {
   submitProof: 'submit_proof',
   claimPayout: 'claim_payout',
   disputeJob: 'dispute_job',
+  resolveDispute: 'resolve_dispute',
   cancelUnclaimedJob: 'cancel_unclaimed_job',
+  updateDisputeWindow: 'update_dispute_window',
   getJob: 'get_job',
   getProof: 'get_proof',
   jobCount: 'job_count',
   disputeWindow: 'dispute_window',
   admin: 'admin',
+  getConfig: 'get_config',
 } as const;
 
 /** Any error raised by the PulseRun client. */
@@ -98,6 +108,8 @@ export const ERROR_CODES = {
   12: 'DisputeWindowElapsed',
   13: 'JobNotExpired',
   14: 'MathOverflow',
+  15: 'InvalidShare',
+  16: 'InvalidDisputeWindow',
 } as const;
 
 export type ContractErrorName = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -171,12 +183,19 @@ export function resolveNetwork(name: string | undefined): NetworkPreset {
 // Job model
 // ---------------------------------------------------------------------------
 
-export const JOB_STATUSES = ['Queued', 'Completed', 'Disputed', 'Settled', 'Refunded'] as const;
+export const JOB_STATUSES = [
+  'Queued',
+  'Completed',
+  'Disputed',
+  'Settled',
+  'Refunded',
+  'Resolved',
+] as const;
 
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
 /** Statuses from which a job can no longer change state (`JobStatus::is_terminal`). */
-const TERMINAL_STATUSES: readonly JobStatus[] = ['Settled', 'Refunded'];
+const TERMINAL_STATUSES: readonly JobStatus[] = ['Settled', 'Refunded', 'Resolved'];
 
 /** True once a job reached a terminal on-chain state. */
 export function isTerminalStatus(status: JobStatus): boolean {
@@ -219,6 +238,8 @@ export interface ComputeJob {
   ratePerSecond: bigint;
   /** Upper bound on billable seconds; also the unclaimed-job timeout. */
   maxDurationSecs: number;
+  /** Dispute window captured when the job was created, in seconds. */
+  disputeWindowSecs: number;
   status: JobStatus;
   /** Ledger timestamp (seconds) the escrow opened. */
   createdAt: number;
@@ -237,15 +258,23 @@ export interface ExecutionProofRecord {
   outputHash: string;
 }
 
+/** Escrow configuration returned by `get_config`, mirroring the contract tuple. */
+export interface EscrowConfig {
+  admin: string;
+  disputeWindowSecs: number;
+  jobCount: bigint;
+}
+
 /** Zero 32-byte hash the contract stores before a proof lands. */
 export const ZERO_HASH = `0x${'00'.repeat(32)}`;
 
 /**
- * Unix timestamp (seconds) a `Completed` job becomes claimable once the
- * dispute window has elapsed.
+ * Unix timestamp (seconds) a `Completed` job becomes claimable. The contract
+ * captures the dispute window on the job at creation, so an admin update to
+ * the global window cannot move an existing job's release time.
  */
-export function payoutReleaseAt(job: ComputeJob, disputeWindowSecs: number): number {
-  return job.completedAt + disputeWindowSecs;
+export function payoutReleaseAt(job: ComputeJob): number {
+  return job.completedAt + job.disputeWindowSecs;
 }
 
 /** Seconds until a queued job's unclaimed-job timeout, negative once passed. */
@@ -348,6 +377,10 @@ export function decodeComputeJob(value: unknown): ComputeJob {
     maxBudget: asBigInt(raw['max_budget'] ?? raw['maxBudget'], 'max_budget'),
     ratePerSecond: asBigInt(raw['rate_per_second'] ?? raw['ratePerSecond'], 'rate_per_second'),
     maxDurationSecs: asInt(raw['max_duration_secs'] ?? raw['maxDurationSecs'], 'max_duration_secs'),
+    disputeWindowSecs: asInt(
+      raw['dispute_window_secs'] ?? raw['disputeWindowSecs'],
+      'dispute_window_secs',
+    ),
     status: decodeJobStatus(raw['status']),
     createdAt: asInt(raw['created_at'] ?? raw['createdAt'], 'created_at'),
     completedAt: asInt(raw['completed_at'] ?? raw['completedAt'], 'completed_at'),
@@ -363,6 +396,30 @@ export function decodeExecutionProof(value: unknown): ExecutionProofRecord {
     durationSecs: asInt(raw['duration_secs'] ?? raw['durationSecs'], 'duration_secs'),
     exitCode: asInt(raw['exit_code'] ?? raw['exitCode'], 'exit_code'),
     outputHash: bytesToHex(raw['output_hash'] ?? raw['outputHash']),
+  };
+}
+
+/**
+ * Converts the tuple returned by `get_config` into an {@link EscrowConfig}.
+ * `(admin, dispute_window_secs, job_count)` is decoded as a three-element
+ * array; a named object is accepted as well so the client survives a wrapper.
+ */
+export function decodeEscrowConfig(value: unknown): EscrowConfig {
+  if (Array.isArray(value)) {
+    return {
+      admin: asString(value[0], 'admin'),
+      disputeWindowSecs: asInt(value[1], 'dispute_window_secs'),
+      jobCount: asBigInt(value[2], 'job_count'),
+    };
+  }
+  const raw = asRecord(value, 'get_config');
+  return {
+    admin: asString(raw['admin'], 'admin'),
+    disputeWindowSecs: asInt(
+      raw['dispute_window_secs'] ?? raw['disputeWindowSecs'],
+      'dispute_window_secs',
+    ),
+    jobCount: asBigInt(raw['job_count'] ?? raw['jobCount'], 'job_count'),
   };
 }
 
@@ -570,6 +627,48 @@ export class PulseRunClient {
     return this.requesterCall(CONTRACT_METHODS.disputeJob, jobId);
   }
 
+  /**
+   * Calls `resolve_dispute` as the configured admin, splitting a `Disputed`
+   * escrow. `runnerAward` is in the token's base units and must be within
+   * `0..=max_budget`; the remainder is refunded to the requester.
+   */
+  async resolveDispute(
+    jobId: bigint | number | string,
+    runnerAward: bigint | number | string,
+  ): Promise<TxResult> {
+    const signer = this.requireSigner();
+    const award = asBigInt(runnerAward, 'runner_award');
+    if (award < 0n) {
+      throw new PulseRunError('The runner award must be zero or greater.');
+    }
+    const operation = this.contract().call(
+      CONTRACT_METHODS.resolveDispute,
+      new Address(signer.publicKey()).toScVal(),
+      nativeToScVal(toJobId(jobId), { type: 'u64' }),
+      nativeToScVal(award, { type: 'i128' }),
+    );
+    const confirmation = await this.invoke(operation, signer);
+    return { txHash: confirmation.txHash, ledger: confirmation.ledger };
+  }
+
+  /**
+   * Calls `update_dispute_window` as the configured admin. Affects only jobs
+   * created after the call; existing jobs keep the window they captured.
+   */
+  async updateDisputeWindow(disputeWindowSecs: number): Promise<TxResult> {
+    const signer = this.requireSigner();
+    if (!Number.isInteger(disputeWindowSecs) || disputeWindowSecs <= 0) {
+      throw new PulseRunError('The dispute window must be a whole number of seconds > 0.');
+    }
+    const operation = this.contract().call(
+      CONTRACT_METHODS.updateDisputeWindow,
+      new Address(signer.publicKey()).toScVal(),
+      nativeToScVal(disputeWindowSecs, { type: 'u64' }),
+    );
+    const confirmation = await this.invoke(operation, signer);
+    return { txHash: confirmation.txHash, ledger: confirmation.ledger };
+  }
+
   /** Calls `cancel_unclaimed_job` as the requester, refunding an unclaimed job. */
   async cancelUnclaimedJob(jobId: bigint | number | string): Promise<TxResult> {
     return this.requesterCall(CONTRACT_METHODS.cancelUnclaimedJob, jobId);
@@ -620,6 +719,12 @@ export class PulseRunClient {
   async getAdmin(): Promise<string> {
     const retval = await this.simulateRead(CONTRACT_METHODS.admin);
     return asString(scValToNative(retval), 'admin');
+  }
+
+  /** Reads `(admin, dispute_window_secs, job_count)` in one simulated call. */
+  async getConfig(): Promise<EscrowConfig> {
+    const retval = await this.simulateRead(CONTRACT_METHODS.getConfig);
+    return decodeEscrowConfig(scValToNative(retval));
   }
 
   /**

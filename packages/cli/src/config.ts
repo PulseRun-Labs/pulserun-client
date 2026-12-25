@@ -70,16 +70,18 @@ export function resolveSecretKey(
 /**
  * Resolves the payment token used to denominate a job.
  *
- * `--token` wins, then `MOCKTOKEN_ID`, then `PAYMENT_TOKEN_ID`.
+ * `--token` wins, then `PAYMENT_TOKEN_ID`. On Stellar this is a SEP-41 token
+ * contract id, normally the Stellar Asset Contract (SAC) of a Stellar asset
+ * such as native XLM.
  */
 export function resolvePaymentToken(
   options: { token?: string },
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const token = (options.token ?? env.MOCKTOKEN_ID ?? env.PAYMENT_TOKEN_ID ?? '').trim();
+  const token = (options.token ?? env.PAYMENT_TOKEN_ID ?? '').trim();
   if (!token) {
     throw new PulseRunError(
-      'Missing payment token ID. Pass --token <C...> or set MOCKTOKEN_ID / PAYMENT_TOKEN_ID.',
+      'Missing payment token ID. Pass --token <C...> or set PAYMENT_TOKEN_ID.',
     );
   }
   return token;

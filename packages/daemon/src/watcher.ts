@@ -1,12 +1,12 @@
 /**
  * Job watcher.
  *
- * The PulseEscrow contract emits no events yet (pulserun-core tracks that as
- * planned work), so the runner cannot subscribe. Instead the daemon polls
- * `job_count` and `get_job`, keeping only jobs addressed to this runner that
- * are still `Queued`. Newly created jobs are discovered by id; jobs already
- * discovered are re-checked each poll so a local execution failure is retried
- * (or the job expires and the requester refunds) rather than being lost.
+ * PulseEscrow emits typed lifecycle events, but the daemon keeps a simple
+ * polling loop so it works against any RPC endpoint without an indexer. It
+ * polls `job_count` and `get_job`, keeping only jobs addressed to this runner
+ * that are still `Queued`. Newly created jobs are discovered by id; jobs
+ * already discovered are re-checked each poll so a local execution failure is
+ * retried (or the job expires and the requester refunds) rather than being lost.
  */
 
 import { type ComputeJob, type EscrowReader } from './contract.js';

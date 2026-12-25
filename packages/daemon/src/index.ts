@@ -5,7 +5,7 @@
  * Wires the runner responsibilities together:
  *
  * 1. {@link JobWatcher} polls the escrow for `Queued` jobs addressed to this
- *    runner (the contract emits no events yet).
+ *    runner (no external indexer is required).
  * 2. {@link DockerExecutor} runs each job in a resource-limited sandbox.
  * 3. The runner submits an `ExecutionProof` and, once the dispute window has
  *    elapsed, claims the payout so the escrow settles.
@@ -304,13 +304,6 @@ export async function runDaemon(
 
   const reconcileClaims = async (): Promise<void> => {
     if (!config.autoClaimPayout || proven.size === 0) return;
-    let disputeWindowSecs: number;
-    try {
-      disputeWindowSecs = await escrow.disputeWindow();
-    } catch (error) {
-      logger.warn(`Could not read the dispute window: ${describe(error)}`);
-      return;
-    }
 
     const nowSeconds = Math.floor(now() / 1000);
     for (const key of [...proven]) {
@@ -320,7 +313,9 @@ export async function runDaemon(
           proven.delete(key);
           continue;
         }
-        if (nowSeconds < job.completedAt + disputeWindowSecs) continue;
+        // Each job captures its dispute window at creation, so an admin update
+        // to the global window cannot shorten or extend an existing job.
+        if (nowSeconds < job.completedAt + job.disputeWindowSecs) continue;
         const claim: ClaimResult = await escrow.claimPayout(BigInt(key));
         logger.info(
           `Job #${key}: settled; runner paid ${claim.earnings} base units (tx ${claim.txHash}, ledger ${claim.ledger}).`,

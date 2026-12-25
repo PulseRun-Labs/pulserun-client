@@ -47,7 +47,7 @@ export interface RunOptions {
   rate: string;
   /** Upper bound on billable seconds. */
   maxDuration?: string;
-  /** Payment token contract ID; falls back to `MOCKTOKEN_ID`/`PAYMENT_TOKEN_ID`. */
+  /** Payment token contract ID (SEP-41/SAC); falls back to `PAYMENT_TOKEN_ID`. */
   token?: string;
   /** Token decimal precision; defaults to 7. */
   decimals?: string;
@@ -107,6 +107,7 @@ export function jobToJson(job: ComputeJob, decimals = 7) {
     ratePerSecond: job.ratePerSecond.toString(),
     ratePerSecondTokens: formatTokenAmount(job.ratePerSecond, decimals),
     maxDurationSecs: job.maxDurationSecs,
+    disputeWindowSecs: job.disputeWindowSecs,
     status: job.status,
     createdAt: job.createdAt,
     completedAt: job.completedAt,
@@ -287,6 +288,7 @@ export function printJobSummary(logger: Logger, job: ComputeJob, decimals = 7): 
     `  Budget        ${formatTokenAmount(job.maxBudget, decimals)} (base units)`,
     `  Output hash   ${job.outputHash}`,
     `  Completed at  ${job.completedAt === 0 ? '—' : job.completedAt}`,
+    `  Dispute window ${formatDuration(job.disputeWindowSecs)}`,
   ];
   if (isTerminalStatus(job.status)) {
     const headline =

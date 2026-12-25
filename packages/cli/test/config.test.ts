@@ -75,10 +75,15 @@ describe('resolveSecretKey', () => {
 });
 
 describe('resolvePaymentToken', () => {
-  it('prefers the flag, then MOCKTOKEN_ID, then PAYMENT_TOKEN_ID', () => {
-    expect(resolvePaymentToken({ token: TOKEN_ID }, { MOCKTOKEN_ID: 'Cenv' })).toBe(TOKEN_ID);
-    expect(resolvePaymentToken({}, { MOCKTOKEN_ID: TOKEN_ID })).toBe(TOKEN_ID);
+  it('prefers the flag, then PAYMENT_TOKEN_ID', () => {
+    expect(resolvePaymentToken({ token: TOKEN_ID }, { PAYMENT_TOKEN_ID: 'Cenv' })).toBe(TOKEN_ID);
     expect(resolvePaymentToken({}, { PAYMENT_TOKEN_ID: TOKEN_ID })).toBe(TOKEN_ID);
+  });
+
+  it('ignores the retired MOCKTOKEN_ID variable', () => {
+    expect(() => resolvePaymentToken({}, { MOCKTOKEN_ID: TOKEN_ID })).toThrowError(
+      /Missing payment token ID/,
+    );
   });
 
   it('requires a token', () => {
